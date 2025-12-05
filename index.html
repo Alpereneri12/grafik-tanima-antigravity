@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Antigravity Dashboard</title>
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet" />
+
+    <!-- Plotly -->
+    <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+
+    <!-- Papa Parse -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: rgba(30, 41, 59, 0.7);
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --accent-color: #38bdf8;
+            --vibe-gradient: linear-gradient(135deg,
+                    #6366f1 0%,
+                    #a855f7 50%,
+                    #ec4899 100%);
+            --glass-border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: "Outfit", sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-primary);
+            padding: 2rem;
+            margin: 0;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+
+        h1 {
+            font-size: 3rem;
+            background: var(--vibe-gradient);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin: 0 0 0.5rem 0;
+        }
+
+        .subtitle {
+            margin: 0 0 1rem 0;
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+        }
+
+        .nota {
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            margin-bottom: 1.5rem;
+        }
+
+        .upload-container {
+            display: flex;
+            justify-content: center;
+            gap: 1rem;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            background: var(--card-bg);
+            border: var(--glass-border);
+            border-radius: 12px;
+            padding: 12px 20px;
+            cursor: pointer;
+            color: var(--text-primary);
+            font-size: 0.95rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .btn:hover {
+            border-color: var(--accent-color);
+        }
+
+        input[type="file"] {
+            display: none;
+        }
+
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+            gap: 20px;
+        }
+
+        .chart-card {
+            background: var(--card-bg);
+            border-radius: 14px;
+            border: var(--glass-border);
+            padding: 1rem;
+            backdrop-filter: blur(10px);
+        }
+
+        .chart-card h2 {
+            margin: 0 0 0.5rem 0;
+            font-size: 1.05rem;
+        }
+
+        .chart-card.wide {
+            grid-column: span 2;
+        }
+
+        .chart-card img {
+            max-width: 90%;
+            max-height: 90%;
+            display: block;
+            margin: 0 auto;
+        }
+
+        .small-note {
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            margin-top: 0.35rem;
+        }
+
+        @media (max-width: 820px) {
+            .chart-card.wide {
+                grid-column: span 1;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <h1>Antigravity Dashboard</h1>
+        <p class="subtitle">
+            Upload CSV (data-to-viz) + Upload Chart Image → 10 academic visual outputs
+        </p>
+        <p class="nota">
+            NotebookLM + Antigravity Simulation Layer: Yüklenen grafiği analiz edip
+            türünü tahmin eder, aynı veriyle farklı grafikler üretir.
+        </p>
+
+        <div class="upload-container">
+            <!-- CSV Upload -->
+            <label class="btn">
+                📄 Upload CSV
+                <input type="file" id="csvInput" accept=".csv" />
+            </label>
+
+            <!-- Chart Image Upload -->
+            <label class="btn">
+                🖼️ Upload Chart Image
+                <input type="file" id="imageInput" accept="image/png, image/jpeg, image/svg+xml" />
+            </label>
+        </div>
+    </header>
+
+    <main class="dashboard-grid" id="dashboard">
+        <!-- Dynamic cards injected here -->
+    </main>
+
+    <script>
+        // 9 chart türü – CSV'den üretilecek
+        const CHART_TYPES = [
+            { id: "bar", name: "Bar Chart", type: "bar" },
+            { id: "line", name: "Line Chart", type: "line" },
+            { id: "pie", name: "Pie Chart", type: "pie" },
+            { id: "scatter", name: "Scatter Plot", type: "scatter" },
+            { id: "area", name: "Area Chart", type: "area" },
+            { id: "bubble", name: "Bubble Chart", type: "bubble" },
+            { id: "radar", name: "Radar Chart", type: "scatterpolar" },
+            { id: "heatmap", name: "Heatmap", type: "heatmap" },
+            { id: "table", name: "Summary Table", type: "table" },
+        ];
+
+        const dashboardEl = document.getElementById("dashboard");
+
+        // -------------------------
+        // IMAGE UPLOAD + "NOTEBOOKLM" SİMÜLASYONU
+        // -------------------------
+
+        document.getElementById("imageInput").addEventListener("change", (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const base64 = event.target.result;
+                // LLM yerine, tarayıcıda çalışan simülasyon:
+                simulateNotebookLMChartAnalysis(base64).then((detectedType) => {
+                    addUploadedChart(base64, detectedType);
+                });
+            };
+            reader.readAsDataURL(file);
+        });
+
+        /**
+         * NotebookLM + Antigravity Simulation Layer
+         * Tek HTML içinde, yüklenen grafik görselini analiz ederek
+         * histogram, bar, scatter, line, heatmap gibi türleri HEURISTIC olarak tahmin eder.
+         */
+        function simulateNotebookLMChartAnalysis(base64) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => {
+                    // Offscreen canvas
+                    const canvas = document.createElement("canvas");
+                    const ctx = canvas.getContext("2d");
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    ctx.drawImage(img, 0, 0);
+
+                    const imageData = ctx.getImageData(
+                        0,
+                        0,
+                        canvas.width,
+                        canvas.height
+                    );
+                    const { width, height, data } = imageData;
+
+                    // Basit istatistikler
+                    // 1) En sık görülen arka plan rengi (genelde beyaz / koyu)
+                    const bg = estimateBackgroundColor(width, height, data);
+
+                    // 2) Foreground (arka plan dışı) piksel maskesi
+                    const fgMask = new Array(width * height);
+                    let fgCount = 0;
+                    for (let y = 0; y < height; y++) {
+                        for (let x = 0; x < width; x++) {
+                            const idx = (y * width + x) * 4;
+                            const r = data[idx],
+                                g = data[idx + 1],
+                                b = data[idx + 2];
+                            const isBg = isCloseColor({ r, g, b }, bg, 35);
+                            const isFg = !isBg;
+                            fgMask[y * width + x] = isFg ? 1 : 0;
+                            if (isFg) fgCount++;
+                        }
+                    }
+
+                    const totalPixels = width * height;
+                    const fgRatio = fgCount / totalPixels;
+
+                    // 3) Dikey profil: Her sütundaki foreground piksel sayısı
+                    const colCounts = new Array(width).fill(0);
+                    const rowCounts = new Array(height).fill(0);
+
+                    for (let y = 0; y < height; y++) {
+                        for (let x = 0; x < width; x++) {
+                            const idx = y * width + x;
+                            if (fgMask[idx]) {
+                                colCounts[x]++;
+                                rowCounts[y]++;
+                            }
+                        }
+                    }
+
+                    // Alt taraftaki foreground yoğunluğu (histogram/bar için önemli)
+                    const bottomStart = Math.floor(height * 0.7);
+                    let bottomFg = 0;
+                    for (let y = bottomStart; y < height; y++) {
+                        bottomFg += rowCounts[y];
+                    }
+                    const bottomRatio = bottomFg / (fgCount || 1);
+
+                    // Sütün başına ortalama foreground
+                    const avgColCount =
+                        colCounts.reduce((a, b) => a + b, 0) / (width || 1);
+
+                    // Kaç sütunda anlamlı foreground var
+                    const activeCols = colCounts.filter((c) => c > height * 0.05)
+                        .length;
+                    const activeColRatio = activeCols / (width || 1);
+
+                    // Yükseklik boyunca dağılım çeşitliliği
+                    const nonEmptyRows = rowCounts.filter(
+                        (r) => r > width * 0.01
+                    ).length;
+                    const nonEmptyRowRatio = nonEmptyRows / (height || 1);
+
+                    // --------- Basit karar kuralları ---------
+                    // Çok düşük foreground → boş veya çok ince çizgi → Line Chart
+                    if (fgRatio < 0.01 || avgColCount < height * 0.01) {
+                        resolve("Line Chart (Simulated)");
+                        return;
+                    }
+
+                    // Alt kısımda yoğunluk yüksek, birçok sütun aktif → Histogram / Bar
+                    if (bottomRatio > 0.55 && activeColRatio > 0.25) {
+                        resolve("Histogram / Bar Chart (Simulated)");
+                        return;
+                    }
+
+                    // Her yere dağılmış foreground, orta yoğunluk → Scatter
+                    if (
+                        nonEmptyRowRatio > 0.4 &&
+                        fgRatio < 0.25 &&
+                        bottomRatio < 0.5
+                    ) {
+                        resolve("Scatter Plot (Simulated)");
+                        return;
+                    }
+
+                    // Çok yoğun ve her yerde renk → Heatmap / Dense
+                    if (fgRatio > 0.4 && nonEmptyRowRatio > 0.6) {
+                        resolve("Heatmap / Dense Plot (Simulated)");
+                        return;
+                    }
+
+                    // Default: bilinmeyene en yakın scatter
+                    resolve("Unknown / Mixed Chart (Simulated)");
+                };
+
+                img.onerror = () => {
+                    resolve("Unknown (Load Error)");
+                };
+
+                img.src = base64;
+            });
+        }
+
+        function estimateBackgroundColor(width, height, data) {
+            // Üst satır + kenarlardan örnekleme yaparak baskın rengi bul
+            const samples = [];
+            const sampleRows = [0, 1, 2, height - 1, height - 2];
+            const sampleCols = [0, 1, 2, width - 1, width - 2];
+
+            for (let y of sampleRows) {
+                if (y < 0 || y >= height) continue;
+                for (let x = 0; x < width; x += Math.max(1, Math.floor(width / 50))) {
+                    const idx = (y * width + x) * 4;
+                    const r = data[idx],
+                        g = data[idx + 1],
+                        b = data[idx + 2];
+                    samples.push({ r, g, b });
+                }
+            }
+            for (let x of sampleCols) {
+                if (x < 0 || x >= width) continue;
+                for (let y = 0; y < height; y += Math.max(1, Math.floor(height / 50))) {
+                    const idx = (y * width + x) * 4;
+                    const r = data[idx],
+                        g = data[idx + 1],
+                        b = data[idx + 2];
+                    samples.push({ r, g, b });
+                }
+            }
+
+            // Ortalama rengi al
+            let rSum = 0,
+                gSum = 0,
+                bSum = 0;
+            samples.forEach((p) => {
+                rSum += p.r;
+                gSum += p.g;
+                bSum += p.b;
+            });
+            const n = samples.length || 1;
+            return {
+                r: rSum / n,
+                g: gSum / n,
+                b: bSum / n,
+            };
+        }
+
+        function isCloseColor(c1, c2, tol) {
+            const dr = c1.r - c2.r;
+            const dg = c1.g - c2.g;
+            const db = c1.b - c2.b;
+            return dr * dr + dg * dg + db * db < tol * tol;
+        }
+
+        function addUploadedChart(img, type) {
+            const card = document.createElement("div");
+            card.className = "chart-card wide";
+
+            card.innerHTML = `
+                <h2>User Uploaded Chart (${type})</h2>
+                <div class="small-note">
+                    NotebookLM + Antigravity (Simulated): Grafik görseli analiz edilerek tür tahmini yapılmıştır.
+                </div>
+                <img src="${img}" alt="Uploaded chart">
+            `;
+
+            // En üstte görünmesi için önce ekle
+            dashboardEl.prepend(card);
+        }
+
+        // -------------------------
+        // CSV → 9 CHART GENERATION
+        // -------------------------
+
+        document.getElementById("csvInput").addEventListener("change", (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            Papa.parse(file, {
+                header: true,
+                dynamicTyping: true,
+                skipEmptyLines: true,
+                complete: (results) => generateAllCharts(results.data),
+            });
+        });
+
+        function generateAllCharts(data) {
+            if (!data || !data.length) return;
+
+            // Kullanıcı grafiği varsa kalsın, diğer üretilmiş grafik kartlarını temizle
+            [...dashboardEl.children].forEach((card) => {
+                if (!card.innerHTML.includes("User Uploaded Chart")) card.remove();
+            });
+
+            CHART_TYPES.forEach((chart, index) => {
+                const card = document.createElement("div");
+                card.className = `chart-card ${chart.type === "table" ? "wide" : ""
+                    }`;
+                card.innerHTML = `
+                    <h2>${chart.name}</h2>
+                    <div id="chart-${chart.id}" style="height:330px;"></div>
+                    <div class="small-note">
+                        Antigravity Vibe Engine (Simulated): Aynı dataset'ten otomatik olarak farklı bir grafik tipi üretildi.
+                    </div>
+                `;
+                dashboardEl.appendChild(card);
+
+                setTimeout(() => {
+                    renderSingleChart(chart.id, chart.type, data);
+                }, index * 150);
+            });
+        }
+
+        function renderSingleChart(id, type, rawData) {
+            if (!rawData || !rawData.length) return;
+            const keys = Object.keys(rawData[0]);
+            if (keys.length < 2) return;
+
+            const labels = rawData.map((d) => d[keys[0]]);
+            const values = rawData.map((d) => Number(d[keys[1]]) || 0);
+            const values2 = rawData.map((d) => Number(d[keys[2]]) || 0);
+
+            let plotData = [];
+
+            switch (type) {
+                case "bar":
+                    plotData = [{ x: labels, y: values, type: "bar" }];
+                    break;
+
+                case "line":
+                    plotData = [
+                        {
+                            x: labels,
+                            y: values,
+                            type: "scatter",
+                            mode: "lines+markers",
+                        },
+                    ];
+                    break;
+
+                case "pie":
+                    plotData = [{ labels, values, type: "pie" }];
+                    break;
+
+                case "scatter":
+                    plotData = [
+                        {
+                            x: values,
+                            y: values2,
+                            mode: "markers",
+                            type: "scatter",
+                        },
+                    ];
+                    break;
+
+                case "area":
+                    plotData = [
+                        {
+                            x: labels,
+                            y: values,
+                            fill: "tozeroy",
+                            type: "scatter",
+                        },
+                    ];
+                    break;
+
+                case "bubble":
+                    plotData = [
+                        {
+                            x: values,
+                            y: values2,
+                            mode: "markers",
+                            marker: {
+                                size: values.map((v) => Math.max(5, Math.abs(v))),
+                                color: values,
+                            },
+                        },
+                    ];
+                    break;
+
+                case "scatterpolar":
+                    plotData = [
+                        {
+                            type: "scatterpolar",
+                            r: values.slice(0, 6),
+                            theta: labels.slice(0, 6),
+                            fill: "toself",
+                        },
+                    ];
+                    break;
+
+                case "heatmap":
+                    plotData = [
+                        {
+                            z: [values, values2],
+                            x: labels,
+                            y: ["Metric A", "Metric B"],
+                            type: "heatmap",
+                        },
+                    ];
+                    break;
+
+                case "table":
+                    plotData = [
+                        {
+                            type: "table",
+                            header: { values: keys },
+                            cells: {
+                                values: keys.map((k) =>
+                                    rawData.map((row) => row[k])
+                                ),
+                            },
+                        },
+                    ];
+                    break;
+            }
+
+            Plotly.newPlot(`chart-${id}`, plotData, {
+                paper_bgcolor: "rgba(0,0,0,0)",
+                plot_bgcolor: "rgba(0,0,0,0)",
+                margin: { t: 30 },
+                font: { color: "#f8fafc" },
+            });
+        }
+    </script>
+</body>
+
+</html>
